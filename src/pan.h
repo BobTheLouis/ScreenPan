@@ -9,6 +9,7 @@ struct Box {
     int w() const { return r - l; }
     int h() const { return b - t; }
     double cx() const { return (l + r) / 2.0; }
+    double cy() const { return (t + b) / 2.0; }
 };
 
 // How far each screen sits from the center screen: -1 = furthest left,
@@ -28,6 +29,38 @@ inline std::vector<double> screenPositions(const std::vector<Box>& s, int center
         out[i] = d < 0 ? d / maxL : d / maxR;
     }
     return out;
+}
+
+// How far each screen sits above (+1) or below (-1) the center screen.
+inline std::vector<double> screenHeights(const std::vector<Box>& s, int center) {
+    std::vector<double> out(s.size(), 0.0);
+    if (center < 0 || center >= (int)s.size()) return out;
+    const double c = s[center].cy(), dead = s[center].h() * 0.5;
+    double up = 0, down = 0;
+    for (auto& b : s) {
+        up = std::max(up, c - b.cy());
+        down = std::max(down, b.cy() - c);
+    }
+    for (size_t i = 0; i < s.size(); i++) {
+        const double d = c - s[i].cy();
+        if ((int)i == center || std::fabs(d) <= dead) continue;
+        out[i] = d > 0 ? d / up : d / down;
+    }
+    return out;
+}
+
+// Height for a window, -1..1, blended across screens like windowPan.
+inline double windowHeight(const std::vector<Box>& s, int center, const Box& w, double strength) {
+    const auto pos = screenHeights(s, center);
+    double area = 0, sum = 0;
+    for (size_t i = 0; i < s.size(); i++) {
+        const double ow = std::min(w.r, s[i].r) - std::max(w.l, s[i].l);
+        const double oh = std::min(w.b, s[i].b) - std::max(w.t, s[i].t);
+        if (ow <= 0 || oh <= 0) continue;
+        area += ow * oh;
+        sum += ow * oh * pos[i];
+    }
+    return area <= 0 ? 0 : sum / area * std::clamp(strength, 0.0, 1.0);
 }
 
 // Pan for a window, -1..1. A window that straddles two screens gets a blend

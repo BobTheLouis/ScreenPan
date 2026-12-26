@@ -38,6 +38,7 @@ static void loadSettings() {
     cfg.strength = num(L"Strength", 80, 0, 100);
     cfg.sway = num(L"Sway", 0, 0, 100);
     cfg.glide = num(L"Glide", 120, 0, 500);
+    cfg.spatial = num(L"SpatialSound", 1, 0, 1);
     cfg.stick = num(L"StickToWindow", 1, 0, 1);
     std::vector<wchar_t> buf(16384);
     GetPrivateProfileStringW(APP, L"CenterScreen", L"", buf.data(), (DWORD)buf.size(), p.c_str());
@@ -56,6 +57,7 @@ static void saveSettings() {
     put(L"Strength", std::to_wstring(cfg.strength));
     put(L"Sway", std::to_wstring(cfg.sway));
     put(L"Glide", std::to_wstring(cfg.glide));
+    put(L"SpatialSound", std::to_wstring(cfg.spatial));
     put(L"StickToWindow", std::to_wstring(cfg.stick));
     put(L"CenterScreen", cfg.center);
     std::wstring all;
@@ -214,6 +216,12 @@ static std::wstring panLabel(double p) {
     return !v ? L"Center" : (p < 0 ? L"Left " : L"Right ") + std::to_wstring(v) + L"%";
 }
 
+static std::wstring placeLabel(double pan, double height) {
+    const std::wstring up = height > .005 ? L"Above" : height < -.005 ? L"Below" : L"";
+    if (up.empty()) return panLabel(pan);
+    return std::fabs(pan) < .005 ? up : panLabel(pan) + (height > 0 ? L", above" : L", below");
+}
+
 // The windows that are playing sound, where they really are on this screen and
 // to scale.
 static void drawWindows(const Snapshot& s, const Box& screen, D2D1_RECT_F r, bool center) {
@@ -240,7 +248,7 @@ static void drawMap(const Snapshot& s, float x, float y, float w, float h) {
     const float labelH = 40, k = std::min(w / u.w(), (h - labelH) / u.h());
     const float ox = x + (w - u.w() * k) / 2, oy = y + (h - labelH - u.h() * k) / 2;
     const int center = engine::centerIndex(s.screens, cfg.center);
-    const auto pos = screenPositions(all, center);
+    const auto pos = screenPositions(all, center), high = screenHeights(all, center);
     for (size_t i = 0; i < all.size(); i++) {
         const auto r = box(ox + (all[i].l - u.l) * k + 3, oy + (all[i].t - u.t) * k + 3, all[i].w() * k - 6, all[i].h() * k - 6);
         const std::wstring id = L"screen" + std::to_wstring(i);
@@ -253,7 +261,7 @@ static void drawMap(const Snapshot& s, float x, float y, float w, float h) {
         for (auto& o : all) below |= o.t >= all[i].b - 8 && o.l < all[i].r && o.r > all[i].l;
         const float ly = below ? (r.top + r.bottom) / 2 - 20 : r.bottom + 5;
         const auto ink = below && c ? th.onAccent : th.text;
-        text(c ? L"Center" : panLabel(pos[i] * cfg.strength / 100), fHead, {r.left, ly, r.right, ly + 20}, ink, CENTER);
+        text(c ? L"Center" : placeLabel(pos[i] * cfg.strength / 100, cfg.spatial ? high[i] * cfg.strength / 100 : 0), fHead, {r.left, ly, r.right, ly + 20}, ink, CENTER);
         text(s.screens[i].primary ? L"Primary screen" : L"Side screen", fSmall, {r.left, ly + 19, r.right, ly + 36}, below && c ? ink : th.dim, CENTER);
         focusRing(id, r, 6);
         const Screen pick = s.screens[i];
@@ -314,8 +322,8 @@ static void draw() {
     for (auto& a : s.apps) {
         const std::wstring exe = a.exe;
         text(a.name, fBody, box(ix, ay + 3, iw - 56, 20), th.text);
-        text(a.excluded ? L"Left alone" : !cfg.enabled ? L"Paused" : (a.playing ? L"Playing, " : L"Quiet, ") +
-             (a.placed ? panLabel(a.pan) : std::wstring(L"no window")), fSmall, box(ix, ay + 22, iw - 56, 17), th.dim);
+        text(a.excluded ? L"Left alone" : !cfg.enabled ? L"Paused" : (!a.playing ? L"Quiet, " : a.spatial ? L"Playing in 3D, " : L"Playing, ") +
+             (a.placed ? placeLabel(a.pan, a.spatial ? a.height : 0) : std::wstring(L"no window")), fSmall, box(ix, ay + 22, iw - 56, 17), th.dim);
         toggle(L"app:" + exe, ix + iw, ay + 22, !a.excluded, [exe] {
             if (!cfg.excluded.erase(exe)) cfg.excluded.insert(exe);
             changed();
@@ -324,18 +332,21 @@ static void draw() {
     }
     y += appsH + 12;
 
-    card(112);
-    text(L"Stay with one window", fBody, box(ix, y + 9, iw - 56, 20), th.text);
-    text(L"Browser sound follows the window it started in", fSmall, box(ix, y + 28, iw - 50, 17), th.dim);
-    toggle(L"stick", ix + iw, y + 28, cfg.stick, [] { cfg.stick = !cfg.stick; changed(); }, box(ix, y + 4, iw, 48));
-    text(L"Start with Windows", fBody, box(ix, y + 61, iw - 56, 20), th.text);
-    text(L"Opens quietly in the tray", fSmall, box(ix, y + 80, iw - 56, 17), th.dim);
-    toggle(L"startup", ix + iw, y + 80, autoStart, [] {
+    card(164);
+    text(L"3D sound", fBody, box(ix, y + 9, iw - 56, 20), th.text);
+    text(L"Adds timing and tone, not just volume. Best on headphones", fSmall, box(ix, y + 28, iw - 50, 17), th.dim);
+    toggle(L"spatial", ix + iw, y + 28, cfg.spatial, [] { cfg.spatial = !cfg.spatial; changed(); }, box(ix, y + 4, iw, 48));
+    text(L"Stay with one window", fBody, box(ix, y + 61, iw - 56, 20), th.text);
+    text(L"Browser sound follows the window it started in", fSmall, box(ix, y + 80, iw - 50, 17), th.dim);
+    toggle(L"stick", ix + iw, y + 80, cfg.stick, [] { cfg.stick = !cfg.stick; changed(); }, box(ix, y + 56, iw, 48));
+    text(L"Start with Windows", fBody, box(ix, y + 113, iw - 56, 20), th.text);
+    text(L"Opens quietly in the tray", fSmall, box(ix, y + 132, iw - 56, 17), th.dim);
+    toggle(L"startup", ix + iw, y + 132, autoStart, [] {
         setStartsWithWindows(!autoStart);
         autoStart = startsWithWindows();
         InvalidateRect(g_wnd, nullptr, FALSE);
-    }, box(ix, y + 56, iw, 48));
-    y += 124;
+    }, box(ix, y + 108, iw, 48));
+    y += 176;
 
     contentH = y + scrollY + 6;
     const float maxS = std::max(0.f, contentH - size.height);
@@ -491,7 +502,29 @@ static LRESULT CALLBACK wndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
 void selftestStart(HWND);
 #endif
 
+// A second copy of ScreenPan that waits for the first to end. Apps playing in 3D
+// are turned down at the source, so if ScreenPan is killed this turns them back up.
+static void startGuard() {
+    wchar_t path[MAX_PATH];
+    GetModuleFileNameW(nullptr, path, MAX_PATH);
+    std::wstring line = L"\"" + std::wstring(path) + L"\" --guard " + std::to_wstring(GetCurrentProcessId());
+    STARTUPINFOW si{};
+    si.cb = sizeof si;
+    PROCESS_INFORMATION pi;
+    if (!CreateProcessW(path, &line[0], nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi)) return;
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+}
+
 int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR args, int) {
+    if (const wchar_t* g = wcsstr(args, L"--guard ")) {
+        if (HANDLE p = OpenProcess(SYNCHRONIZE, FALSE, wcstoul(g + 8, nullptr, 10))) {
+            WaitForSingleObject(p, INFINITE);
+            CloseHandle(p);
+        }
+        engine::restoreAfterCrash();
+        return 0;
+    }
     HANDLE once = CreateMutexW(nullptr, TRUE, L"ScreenPan.SingleInstance");
     if (GetLastError() == ERROR_ALREADY_EXISTS) {
         if (HWND other = FindWindowW(CLASS_NAME, nullptr)) {
@@ -538,6 +571,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR args, int) {
     if (!g_wnd) return 1;
     loadTheme();
     updateTray(NIM_ADD);
+    startGuard();
     engine::start(cfg);
 #ifdef SELFTEST
     selftestStart(g_wnd);
