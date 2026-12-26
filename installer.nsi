@@ -1,7 +1,7 @@
 ; Per-user installer: no admin rights needed.
 Unicode true
 !include MUI2.nsh
-!define VERSION "0.1.2"
+!define VERSION "0.2.0"
 !define UNINST "Software\Microsoft\Windows\CurrentVersion\Uninstall\ScreenPan"
 
 Name "ScreenPan"
